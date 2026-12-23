@@ -1,0 +1,6 @@
+{
+  "name": "Postline",
+  "description": "Multi-platform social media scheduling, live preview composer, content calendar, AI writing studio, media library, and analytics workspace.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,232 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated workspace owner profile and preferences",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 200 },
+        "photoURL": { "type": "string", "maxLength": 1000 },
+        "workspaceName": { "type": "string", "maxLength": 120 },
+        "timezone": { "type": "string", "maxLength": 80 },
+        "queuePaused": { "type": "boolean" },
+        "autoDispatchEnabled": { "type": "boolean" },
+        "planTier": { "type": "string", "enum": ["free", "creator", "pro", "agency"] },
+        "webhookUrl": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "displayName", "email", "workspaceName", "timezone", "queuePaused", "createdAt", "updatedAt"]
+    },
+    "SocialChannel": {
+      "title": "SocialChannel",
+      "description": "Connected social media channel account",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "platform": { "type": "string", "enum": ["instagram", "x", "linkedin", "tiktok", "youtube", "facebook", "threads", "pinterest", "bluesky"] },
+        "handle": { "type": "string", "maxLength": 80 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "avatarUrl": { "type": "string", "maxLength": 1000 },
+        "followersCount": { "type": "integer" },
+        "connectionMode": { "type": "string", "enum": ["sandbox", "webhook", "oauth_pending"] },
+        "defaultHashtags": { "type": "string", "maxLength": 500 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "platform", "handle", "displayName", "connectionMode", "isActive", "createdAt", "updatedAt"]
+    },
+    "SocialPost": {
+      "title": "SocialPost",
+      "description": "Draft, review, scheduled, or published multi-platform social post",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 200 },
+        "content": { "type": "string", "maxLength": 5000 },
+        "platformOverrides": { "type": "object" },
+        "platforms": { "type": "array" },
+        "channelIds": { "type": "array" },
+        "mediaUrls": { "type": "array" },
+        "threadSlides": { "type": "array" },
+        "firstComment": { "type": "string", "maxLength": 2000 },
+        "linkUrl": { "type": "string", "maxLength": 1000 },
+        "campaign": { "type": "string", "maxLength": 120 },
+        "postType": { "type": "string", "enum": ["post", "carousel", "reel", "short", "thread", "story", "pin"] },
+        "status": { "type": "string", "enum": ["draft", "in_review", "approved", "scheduled", "published", "failed"] },
+        "scheduledAt": { "type": "string", "maxLength": 64 },
+        "publishedAt": { "type": "string", "maxLength": 64 },
+        "evergreen": { "type": "boolean" },
+        "recycleDays": { "type": "integer" },
+        "impressions": { "type": "integer" },
+        "likes": { "type": "integer" },
+        "comments": { "type": "integer" },
+        "shares": { "type": "integer" },
+        "clicks": { "type": "integer" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "aiGenerated": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "content", "platforms", "channelIds", "postType", "status", "createdAt", "updatedAt"]
+    },
+    "QueueSlot": {
+      "title": "QueueSlot",
+      "description": "Recurring weekly posting queue schedule slot",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dayOfWeek": { "type": "integer" },
+        "time": { "type": "string", "maxLength": 10 },
+        "label": { "type": "string", "maxLength": 120 },
+        "platforms": { "type": "array" },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "dayOfWeek", "time", "label", "platforms", "enabled", "createdAt", "updatedAt"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Uploaded or linked creative asset in the media library",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 200 },
+        "url": { "type": "string", "maxLength": 1000 },
+        "mediaType": { "type": "string", "enum": ["image", "video", "carousel", "document"] },
+        "aspectRatio": { "type": "string", "maxLength": 20 },
+        "tags": { "type": "array" },
+        "altText": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "url", "mediaType", "aspectRatio", "tags", "createdAt", "updatedAt"]
+    },
+    "PostTemplate": {
+      "title": "PostTemplate",
+      "description": "Reusable caption template, thread structure, or hashtag group",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "enum": ["caption", "hashtags", "thread"] },
+        "content": { "type": "string", "maxLength": 5000 },
+        "platforms": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "category", "content", "platforms", "createdAt", "updatedAt"]
+    },
+    "Campaign": {
+      "title": "Campaign",
+      "description": "Marketing campaign grouping for posts and analytics",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "colorHex": { "type": "string", "maxLength": 16 },
+        "description": { "type": "string", "maxLength": 500 },
+        "targetDate": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "colorHex", "createdAt", "updatedAt"]
+    },
+    "PublishLog": {
+      "title": "PublishLog",
+      "description": "Immutable publishing and webhook delivery audit entry",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "maxLength": 128 },
+        "platform": { "type": "string", "enum": ["instagram", "x", "linkedin", "tiktok", "youtube", "facebook", "threads", "pinterest", "bluesky"] },
+        "channelHandle": { "type": "string", "maxLength": 80 },
+        "action": { "type": "string", "enum": ["publish", "schedule", "webhook", "retry"] },
+        "outcome": { "type": "string", "enum": ["success", "simulated", "error"] },
+        "message": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "postId", "platform", "action", "outcome", "message", "createdAt"]
+    },
+    "TeamMember": {
+      "title": "TeamMember",
+      "description": "Workspace collaborator invite and assigned role",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["owner", "admin", "editor", "approver", "viewer"] },
+        "inviteStatus": { "type": "string", "enum": ["active", "invited"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "email", "role", "inviteStatus", "createdAt", "updatedAt"]
+    },
+    "InboxMessage": {
+      "title": "InboxMessage",
+      "description": "Social comment, DM, or mention tracked in unified inbox",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "platform": { "type": "string", "enum": ["instagram", "x", "linkedin", "tiktok", "youtube", "facebook", "threads", "pinterest", "bluesky"] },
+        "itemType": { "type": "string", "enum": ["comment", "dm", "mention"] },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "senderHandle": { "type": "string", "maxLength": 80 },
+        "message": { "type": "string", "maxLength": 2000 },
+        "replyText": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["open", "replied", "archived"] },
+        "postTitle": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "platform", "itemType", "senderName", "message", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Private workspace owner profile"
+    },
+    "/channels/{channelId}": {
+      "schema": { "$ref": "SocialChannel" },
+      "description": "Owner-scoped connected social accounts"
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "SocialPost" },
+      "description": "Owner-scoped social media posts"
+    },
+    "/queueSlots/{slotId}": {
+      "schema": { "$ref": "QueueSlot" },
+      "description": "Owner-scoped recurring queue schedule slots"
+    },
+    "/mediaAssets/{assetId}": {
+      "schema": { "$ref": "MediaAsset" },
+      "description": "Owner-scoped media library assets"
+    },
+    "/templates/{templateId}": {
+      "schema": { "$ref": "PostTemplate" },
+      "description": "Owner-scoped reusable templates and hashtag groups"
+    },
+    "/campaigns/{campaignId}": {
+      "schema": { "$ref": "Campaign" },
+      "description": "Owner-scoped marketing campaigns"
+    },
+    "/publishLogs/{logId}": {
+      "schema": { "$ref": "PublishLog" },
+      "description": "Owner-scoped publishing audit log"
+    },
+    "/teamMembers/{memberId}": {
+      "schema": { "$ref": "TeamMember" },
+      "description": "Owner-scoped team invites and roles"
+    },
+    "/inboxMessages/{messageId}": {
+      "schema": { "$ref": "InboxMessage" },
+      "description": "Owner-scoped unified social inbox items"
+    }
+  }
+}
