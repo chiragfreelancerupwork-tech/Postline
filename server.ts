@@ -8,11 +8,11 @@ import net from 'net';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
-import { createServer as createViteServer } from 'vite';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const IS_VERCEL = Boolean(process.env.VERCEL);
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
 app.disable('x-powered-by');
@@ -167,9 +167,13 @@ const uploadLimiter = createRateLimiter({ windowMs: 60_000, max: 15, message: 'U
 const publishLimiter = createRateLimiter({ windowMs: 60_000, max: 20, message: 'Publish rate limit reached. Please wait a minute.' });
 const syncLimiter = createRateLimiter({ windowMs: 60_000, max: 30, message: 'Sync rate limit reached. Please wait a minute.' });
 
-const UPLOADS_DIR = path.resolve(__dirname, 'uploads');
-if (!fs.existsSync(UPLOADS_DIR)) {
-  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+const UPLOADS_DIR = IS_VERCEL ? '/tmp/postline-uploads' : path.resolve(__dirname, 'uploads');
+try {
+  if (!fs.existsSync(UPLOADS_DIR)) {
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+  }
+} catch {
+  // Ignore mkdir failures in read-only environments
 }
 
 app.use(
@@ -782,10 +786,12 @@ const schedulerState = {
   dispatchedCount: 0,
 };
 
-setInterval(() => {
-  schedulerState.lastTickAt = new Date().toISOString();
-  schedulerState.tickCount += 1;
-}, 60_000);
+if (!IS_VERCEL) {
+  setInterval(() => {
+    schedulerState.lastTickAt = new Date().toISOString();
+    schedulerState.tickCount += 1;
+  }, 60_000);
+}
 
 app.get('/api/scheduler/status', requireAuth, (_req: AuthedRequest, res: Response) => {
   res.json({
@@ -966,10 +972,14 @@ interface McpDraftRecord {
 const mcpTokenMetaByJti = new Map<string, McpTokenMeta>();
 const revokedMcpJtis = new Set<string>();
 
-const DATA_DIR = path.resolve(__dirname, 'data');
+const DATA_DIR = IS_VERCEL ? '/tmp/postline-data' : path.resolve(__dirname, 'data');
 const MCP_DRAFTS_FILE = path.join(DATA_DIR, 'mcp_drafts.json');
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+try {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+} catch {
+  // Ignore mkdir failures in read-only environments
 }
 
 function loadMcpDrafts(): Record<string, McpDraftRecord[]> {
@@ -1044,6 +1054,7 @@ async function requireMcpAuth(req: AuthedRequest, res: Response, next: () => voi
   const header = req.headers.authorization || '';
   const match = header.match(/^Bearer\s+(.+)$/i);
   if (!match) {
+    res.setHeader('WWW-Authenticate', 'Bearer realm="postline-mcp"');
     return res.status(401).json({
       jsonrpc: '2.0',
       id: null,
@@ -1061,6 +1072,7 @@ async function requireMcpAuth(req: AuthedRequest, res: Response, next: () => voi
     req.uid = verified.uid;
     return next();
   } catch {
+    res.setHeader('WWW-Authenticate', 'Bearer realm="postline-mcp", error="invalid_token"');
     return res.status(401).json({
       jsonrpc: '2.0',
       id: null,
@@ -1553,6 +1565,8 @@ async function startServer() {
     // Prevent Vite dev middleware from exposing server source and config files over HTTP
     const blockedDevPaths = new Set([
       '/server.ts',
+      '/api/index.ts',
+      '/vercel.json',
       '/firestore.rules',
       '/firebase-blueprint.json',
       '/package.json',
@@ -1568,6 +1582,7 @@ async function startServer() {
       }
       return next();
     });
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -1586,7 +1601,12 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+if (!IS_VERCEL && process.env.DISABLE_SERVER_LISTEN !== 'true') {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}
+
+export { app };
+export default app;
