@@ -1,9 +1,9 @@
 {
   "version": 2,
-  "buildCommand": "npm run build",
+  "buildCommand": "npm run build && npx esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=api/index.mjs",
   "outputDirectory": "dist",
   "functions": {
-    "api/index.ts": {
+    "api/index.mjs": {
       "maxDuration": 60,
       "includeFiles": "firebase-applet-config.json"
     }

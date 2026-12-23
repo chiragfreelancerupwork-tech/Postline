@@ -30,10 +30,17 @@ app.use((_req, res, next) => {
 let FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID?.trim() || '';
 if (!FIREBASE_PROJECT_ID) {
   try {
-    const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
-    if (fs.existsSync(cfgPath)) {
-      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { projectId?: string };
-      FIREBASE_PROJECT_ID = cfg.projectId?.trim() || '';
+    const candidates = [
+      path.resolve(__dirname, 'firebase-applet-config.json'),
+      path.resolve(__dirname, '..', 'firebase-applet-config.json'),
+      path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    ];
+    for (const cfgPath of candidates) {
+      if (fs.existsSync(cfgPath)) {
+        const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { projectId?: string };
+        FIREBASE_PROJECT_ID = cfg.projectId?.trim() || '';
+        if (FIREBASE_PROJECT_ID) break;
+      }
     }
   } catch {
     FIREBASE_PROJECT_ID = '';
@@ -1566,6 +1573,7 @@ async function startServer() {
     const blockedDevPaths = new Set([
       '/server.ts',
       '/api/index.ts',
+      '/api/index.mjs',
       '/vercel.json',
       '/firestore.rules',
       '/firebase-blueprint.json',
