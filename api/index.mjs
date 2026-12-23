@@ -910,11 +910,20 @@ function verifyMcpToken(rawToken) {
   }
   return { uid: decoded.uid, jti: decoded.jti };
 }
+function getPublicOrigin(req) {
+  const rawProto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
+  const proto = rawProto === "http" ? "http" : "https";
+  const rawHost = String(req.headers["x-forwarded-host"] || req.get("host") || "localhost:3000").split(",")[0].trim();
+  const safeHost = /^[a-zA-Z0-9.:-]+$/.test(rawHost) ? rawHost : "localhost:3000";
+  return `${proto}://${safeHost}`;
+}
 async function requireMcpAuth(req, res, next) {
+  const origin = getPublicOrigin(req);
+  const metaUrl = `${origin}/.well-known/oauth-protected-resource`;
   const header = req.headers.authorization || "";
   const match = header.match(/^Bearer\s+(.+)$/i);
   if (!match) {
-    res.setHeader("WWW-Authenticate", 'Bearer realm="postline-mcp"');
+    res.setHeader("WWW-Authenticate", `Bearer realm="postline-mcp", resource_metadata="${metaUrl}"`);
     return res.status(401).json({
       jsonrpc: "2.0",
       id: null,
@@ -932,7 +941,7 @@ async function requireMcpAuth(req, res, next) {
     req.uid = verified.uid;
     return next();
   } catch {
-    res.setHeader("WWW-Authenticate", 'Bearer realm="postline-mcp", error="invalid_token"');
+    res.setHeader("WWW-Authenticate", `Bearer realm="postline-mcp", error="invalid_token", resource_metadata="${metaUrl}"`);
     return res.status(401).json({
       jsonrpc: "2.0",
       id: null,
@@ -1332,6 +1341,269 @@ app.get(["/mcp", "/api/mcp"], (_req, res) => {
 });
 app.delete(["/mcp", "/api/mcp"], requireMcpAuth, (_req, res) => {
   return res.status(204).end();
+});
+var OAUTH_CLIENT_PREFIX = "pl_cli_";
+var OAUTH_CODE_PREFIX = "pl_code_";
+var OAUTH_CODE_TTL_SEC = 5 * 60;
+var usedOAuthCodes = /* @__PURE__ */ new Set();
+var oauthFormParser = express.urlencoded({ extended: false });
+function escapeHtml(value) {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function isAllowedRedirectUri(uriRaw) {
+  try {
+    const u = new URL(uriRaw);
+    if (u.protocol === "https:") return true;
+    if (u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1")) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+function mintOAuthClientId(redirectUris, clientName) {
+  const payload = Buffer.from(
+    JSON.stringify({ redirect_uris: redirectUris, client_name: clientName.slice(0, 80) })
+  ).toString("base64url");
+  return `${OAUTH_CLIENT_PREFIX}${payload}.${signMcpPayload(payload)}`;
+}
+function verifyOAuthClientId(clientId) {
+  if (!clientId.startsWith(OAUTH_CLIENT_PREFIX)) return null;
+  const body = clientId.slice(OAUTH_CLIENT_PREFIX.length);
+  const dotIdx = body.indexOf(".");
+  if (dotIdx <= 0) return null;
+  const payloadB64 = body.slice(0, dotIdx);
+  const sigB64 = body.slice(dotIdx + 1);
+  const expectedSig = signMcpPayload(payloadB64);
+  const a = Buffer.from(sigB64, "utf8");
+  const b = Buffer.from(expectedSig, "utf8");
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(decodeBase64Url(payloadB64).toString("utf8"));
+    if (!Array.isArray(parsed.redirect_uris) || parsed.redirect_uris.length === 0) return null;
+    return { redirect_uris: parsed.redirect_uris, client_name: parsed.client_name || "MCP Client" };
+  } catch {
+    return null;
+  }
+}
+function mintOAuthCode(params) {
+  const nowSec = Math.floor(Date.now() / 1e3);
+  const payload = Buffer.from(
+    JSON.stringify({
+      uid: params.uid,
+      cid: params.clientId,
+      ru: params.redirectUri,
+      cc: params.codeChallenge,
+      jti: crypto.randomBytes(10).toString("hex"),
+      exp: nowSec + OAUTH_CODE_TTL_SEC
+    })
+  ).toString("base64url");
+  return `${OAUTH_CODE_PREFIX}${payload}.${signMcpPayload(payload)}`;
+}
+function verifyOAuthCode(code) {
+  if (!code.startsWith(OAUTH_CODE_PREFIX)) throw new Error("Invalid authorization code.");
+  const body = code.slice(OAUTH_CODE_PREFIX.length);
+  const dotIdx = body.indexOf(".");
+  if (dotIdx <= 0) throw new Error("Malformed authorization code.");
+  const payloadB64 = body.slice(0, dotIdx);
+  const sigB64 = body.slice(dotIdx + 1);
+  const expectedSig = signMcpPayload(payloadB64);
+  const a = Buffer.from(sigB64, "utf8");
+  const b = Buffer.from(expectedSig, "utf8");
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    throw new Error("Invalid authorization code signature.");
+  }
+  const decoded = JSON.parse(decodeBase64Url(payloadB64).toString("utf8"));
+  const nowSec = Math.floor(Date.now() / 1e3);
+  if (!decoded.uid || !decoded.cid || !decoded.ru || !decoded.cc || !decoded.jti || !decoded.exp || decoded.exp <= nowSec) {
+    throw new Error("Authorization code expired or invalid.");
+  }
+  if (usedOAuthCodes.has(decoded.jti)) {
+    throw new Error("Authorization code already used.");
+  }
+  return { uid: decoded.uid, cid: decoded.cid, ru: decoded.ru, cc: decoded.cc, jti: decoded.jti };
+}
+function renderOAuthConsentHtml(opts) {
+  const errBlock = opts.error ? `<p style="background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;padding:10px 12px;border-radius:8px;font-size:13px;margin:0 0 14px;">${escapeHtml(opts.error)}</p>` : "";
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Connect ${escapeHtml(opts.clientName)} to Postline</title>
+</head>
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;font-family:system-ui,-apple-system,sans-serif;color:#0f172a;padding:24px;">
+  <div style="width:100%;max-width:440px;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:28px;box-shadow:0 8px 30px rgba(15,23,42,.06);">
+    <div style="font-size:18px;font-weight:700;margin-bottom:6px;">Connect ${escapeHtml(opts.clientName)} to Postline</div>
+    <p style="font-size:13px;color:#475569;line-height:1.5;margin:0 0 18px;">
+      Paste an MCP access token from your <a href="${escapeHtml(opts.origin)}" target="_blank" rel="noopener noreferrer" style="color:#2563eb;text-decoration:none;font-weight:500;">Postline Settings &rarr; Claude &amp; MCP integration</a> panel to authorize access.
+    </p>
+    ${errBlock}
+    <form method="POST" action="/oauth/authorize" style="display:grid;gap:14px;">
+      <input type="hidden" name="client_id" value="${escapeHtml(opts.clientId)}" />
+      <input type="hidden" name="redirect_uri" value="${escapeHtml(opts.redirectUri)}" />
+      <input type="hidden" name="state" value="${escapeHtml(opts.state)}" />
+      <input type="hidden" name="code_challenge" value="${escapeHtml(opts.codeChallenge)}" />
+      <input type="hidden" name="code_challenge_method" value="S256" />
+      <label style="display:grid;gap:6px;font-size:12px;font-weight:600;color:#334155;">
+        Postline MCP Access Token
+        <input name="mcp_token" type="password" required autocomplete="off" placeholder="pl_mcp_..." style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px;font-family:ui-monospace,monospace;font-size:12px;" />
+      </label>
+      <button type="submit" style="width:100%;padding:11px 16px;border:0;border-radius:10px;background:#2563eb;color:#fff;font-size:14px;font-weight:600;cursor:pointer;">Allow connection</button>
+    </form>
+  </div>
+</body>
+</html>`;
+}
+app.get(["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"], (req, res) => {
+  const origin = getPublicOrigin(req);
+  return res.json({
+    resource: `${origin}/mcp`,
+    authorization_servers: [origin],
+    bearer_methods_supported: ["header"],
+    scopes_supported: ["postline:mcp"]
+  });
+});
+app.get(["/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"], (req, res) => {
+  const origin = getPublicOrigin(req);
+  return res.json({
+    issuer: origin,
+    authorization_endpoint: `${origin}/oauth/authorize`,
+    token_endpoint: `${origin}/oauth/token`,
+    registration_endpoint: `${origin}/oauth/register`,
+    response_types_supported: ["code"],
+    grant_types_supported: ["authorization_code"],
+    code_challenge_methods_supported: ["S256"],
+    token_endpoint_auth_methods_supported: ["none", "client_secret_post"],
+    scopes_supported: ["postline:mcp"]
+  });
+});
+app.post("/oauth/register", syncLimiter, (req, res) => {
+  const rawUris = req.body?.redirect_uris;
+  if (!Array.isArray(rawUris) || rawUris.length === 0 || rawUris.length > 5) {
+    return res.status(400).json({ error: "invalid_redirect_uri", error_description: "Provide 1 to 5 valid redirect_uris." });
+  }
+  const redirectUris = rawUris.filter((u) => typeof u === "string" && isAllowedRedirectUri(u));
+  if (redirectUris.length !== rawUris.length) {
+    return res.status(400).json({ error: "invalid_redirect_uri", error_description: "All redirect_uris must use HTTPS (or localhost)." });
+  }
+  const clientName = typeof req.body?.client_name === "string" ? req.body.client_name.trim().slice(0, 80) : "Claude";
+  const clientId = mintOAuthClientId(redirectUris, clientName);
+  return res.status(201).json({
+    client_id: clientId,
+    client_id_issued_at: Math.floor(Date.now() / 1e3),
+    client_name: clientName,
+    redirect_uris: redirectUris,
+    grant_types: ["authorization_code"],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none"
+  });
+});
+app.get("/oauth/authorize", (req, res) => {
+  const origin = getPublicOrigin(req);
+  const clientId = String(req.query.client_id || "");
+  const redirectUri = String(req.query.redirect_uri || "");
+  const responseType = String(req.query.response_type || "");
+  const state = String(req.query.state || "");
+  const codeChallenge = String(req.query.code_challenge || "");
+  const codeChallengeMethod = String(req.query.code_challenge_method || "");
+  const client = verifyOAuthClientId(clientId);
+  if (!client || !client.redirect_uris.includes(redirectUri)) {
+    return res.status(400).send("Invalid client_id or redirect_uri.");
+  }
+  if (responseType !== "code" || !codeChallenge || codeChallengeMethod !== "S256") {
+    return res.status(400).send("Unsupported OAuth request. Authorization code with PKCE S256 is required.");
+  }
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  return res.send(
+    renderOAuthConsentHtml({
+      origin,
+      clientName: client.client_name,
+      clientId,
+      redirectUri,
+      state,
+      codeChallenge
+    })
+  );
+});
+app.post("/oauth/authorize", oauthFormParser, syncLimiter, (req, res) => {
+  const origin = getPublicOrigin(req);
+  const clientId = String(req.body?.client_id || "");
+  const redirectUri = String(req.body?.redirect_uri || "");
+  const state = String(req.body?.state || "");
+  const codeChallenge = String(req.body?.code_challenge || "");
+  const codeChallengeMethod = String(req.body?.code_challenge_method || "");
+  const mcpToken = String(req.body?.mcp_token || "").trim();
+  const client = verifyOAuthClientId(clientId);
+  if (!client || !client.redirect_uris.includes(redirectUri)) {
+    return res.status(400).send("Invalid client_id or redirect_uri.");
+  }
+  if (!codeChallenge || codeChallengeMethod !== "S256") {
+    return res.status(400).send("PKCE S256 is required.");
+  }
+  try {
+    const verified = verifyMcpToken(mcpToken);
+    const code = mintOAuthCode({
+      uid: verified.uid,
+      clientId,
+      redirectUri,
+      codeChallenge
+    });
+    const dest = new URL(redirectUri);
+    dest.searchParams.set("code", code);
+    if (state) dest.searchParams.set("state", state);
+    return res.redirect(302, dest.toString());
+  } catch {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    return res.status(401).send(
+      renderOAuthConsentHtml({
+        origin,
+        clientName: client.client_name,
+        clientId,
+        redirectUri,
+        state,
+        codeChallenge,
+        error: "Invalid or expired MCP token. Generate a fresh token in Postline Settings and try again."
+      })
+    );
+  }
+});
+app.post("/oauth/token", oauthFormParser, syncLimiter, (req, res) => {
+  const grantType = String(req.body?.grant_type || "");
+  const code = String(req.body?.code || "");
+  const redirectUri = String(req.body?.redirect_uri || "");
+  const clientId = String(req.body?.client_id || "");
+  const codeVerifier = String(req.body?.code_verifier || "");
+  if (grantType !== "authorization_code") {
+    return res.status(400).json({ error: "unsupported_grant_type" });
+  }
+  if (!code || !codeVerifier) {
+    return res.status(400).json({ error: "invalid_request", error_description: "Missing code or code_verifier." });
+  }
+  try {
+    const parsed = verifyOAuthCode(code);
+    if (parsed.cid !== clientId || parsed.ru !== redirectUri) {
+      return res.status(400).json({ error: "invalid_grant", error_description: "client_id or redirect_uri mismatch." });
+    }
+    const computedChallenge = crypto.createHash("sha256").update(codeVerifier).digest("base64url");
+    const a = Buffer.from(computedChallenge, "utf8");
+    const b = Buffer.from(parsed.cc, "utf8");
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return res.status(400).json({ error: "invalid_grant", error_description: "PKCE verification failed." });
+    }
+    usedOAuthCodes.add(parsed.jti);
+    const { token } = mintMcpToken(parsed.uid, "Claude Custom Connector");
+    return res.json({
+      access_token: token,
+      token_type: "Bearer",
+      expires_in: MCP_TOKEN_TTL_SEC,
+      scope: "postline:mcp"
+    });
+  } catch (err) {
+    return res.status(400).json({
+      error: "invalid_grant",
+      error_description: err instanceof Error ? err.message : "Invalid authorization code."
+    });
+  }
 });
 app.get("/api/mcp/tokens", requireAuth, (req, res) => {
   const uid = req.uid;
